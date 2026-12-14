@@ -6,10 +6,12 @@ Deux déclencheurs :
   (header X-Cron-Token) — destiné à être appelé par un cron externe / Railway Function.
 """
 import secrets
+import time
 from datetime import date
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Query, Header, HTTPException
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_awb_db, get_internal_db
@@ -18,7 +20,8 @@ from app.core.config import settings
 from app.services.activity_report import (
     generate_activity_report, resolve_period, VALID_PRESETS,
 )
-from app.services.email_service import send_email_with_pdf, EmailNotConfigured
+from app.services.email_service import send_email_with_pdf, send_plain_email, EmailNotConfigured
+from app.services.prospection import SIGNATURE, pick
 from app.services.user_service import UserService
 
 router = APIRouter()
@@ -131,3 +134,52 @@ async def report_email_config(current_user: dict = Depends(require_admin)):
         "default_recipients": settings.REPORT_TO_EMAILS,
         "cron_token_set": bool(settings.REPORT_CRON_TOKEN),
     }
+
+
+class Prospect(BaseModel):
+    nom: str = ""
+    secteur: str = "agro"
+    email: str
+
+
+class ProspectionRequest(BaseModel):
+    prospects: List[Prospect]
+    dry_run: bool = True  # par défaut : n'envoie rien, renvoie seulement l'aperçu
+
+
+@router.post("/prospection/send")
+async def send_prospection(
+    payload: ProspectionRequest,
+    x_cron_token: Optional[str] = Header(None, alias="X-Cron-Token"),
+):
+    """Envoie les emails de prospection (fret aérien). Protégé par X-Cron-Token.
+
+    `dry_run` vaut true par défaut : il faut passer `"dry_run": false` pour envoyer.
+    Les prospects sont fournis dans la requête (rien n'est stocké dans le dépôt).
+    """
+    expected = settings.REPORT_CRON_TOKEN
+    if not expected:
+        raise HTTPException(status_code=503, detail="REPORT_CRON_TOKEN non configuré côté serveur.")
+    if not x_cron_token or not secrets.compare_digest(x_cron_token, expected):
+        raise HTTPException(status_code=401, detail="Jeton cron invalide.")
+    if len(payload.prospects) > 30:
+        raise HTTPException(status_code=400, detail="30 prospects maximum par appel.")
+
+    results = []
+    for p in payload.prospects:
+        subject, body = pick(p.secteur)
+        body += SIGNATURE
+        item = {"nom": p.nom, "email": p.email, "objet": subject}
+        if payload.dry_run:
+            item.update(statut="aperçu", corps=body)
+        else:
+            try:
+                send_plain_email(subject, body, p.email, reply_to="info@elite-cargo.net")
+                item["statut"] = "envoyé"
+            except EmailNotConfigured as exc:
+                raise HTTPException(status_code=503, detail=str(exc))
+            except Exception as exc:  # noqa: BLE001
+                item.update(statut="erreur", erreur=str(exc))
+            time.sleep(3)
+        results.append(item)
+    return {"dry_run": payload.dry_run, "total": len(results), "resultats": results}
