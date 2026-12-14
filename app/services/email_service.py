@@ -145,3 +145,56 @@ def send_email_with_pdf(
 
     logger.info("Rapport envoyé à %s", ", ".join(recipients))
     return recipients
+
+
+def send_plain_email(
+    subject: str,
+    text_body: str,
+    to_email: str,
+    reply_to: Optional[str] = None,
+) -> None:
+    """Envoie un email texte simple (sans pièce jointe), via Resend ou SMTP."""
+    if not settings.email_configured:
+        raise EmailNotConfigured(
+            "Aucun envoi configuré : définissez RESEND_API_KEY ou SMTP_HOST/SMTP_USER/SMTP_PASSWORD"
+        )
+    sender = f"{settings.REPORT_FROM_NAME} <{settings.REPORT_FROM_EMAIL}>"
+
+    if settings.RESEND_API_KEY:
+        payload = {"from": sender, "to": [to_email], "subject": subject, "text": text_body}
+        if reply_to:
+            payload["reply_to"] = reply_to
+        resp = httpx.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}"},
+            json=payload,
+            timeout=30,
+        )
+        if resp.status_code >= 300:
+            raise RuntimeError(f"Resend API {resp.status_code} : {resp.text}")
+        return
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = sender
+    msg["To"] = to_email
+    if reply_to:
+        msg["Reply-To"] = reply_to
+    msg.set_content(text_body)
+    context = ssl.create_default_context()
+    host, port = settings.SMTP_HOST, settings.SMTP_PORT
+    with _force_ipv4():
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, context=context, timeout=30) as s:
+                if settings.SMTP_USER:
+                    s.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                s.send_message(msg)
+        else:
+            with smtplib.SMTP(host, port, timeout=30) as s:
+                s.ehlo()
+                if settings.SMTP_USE_TLS:
+                    s.starttls(context=context)
+                    s.ehlo()
+                if settings.SMTP_USER:
+                    s.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                s.send_message(msg)
