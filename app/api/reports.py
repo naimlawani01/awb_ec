@@ -174,7 +174,11 @@ async def send_prospection(
             item.update(statut="aperçu", corps=body)
         else:
             try:
-                send_plain_email(subject, body, p.email, reply_to="info@elite-cargo.net")
+                send_plain_email(
+                    subject, body, p.email,
+                    reply_to="info@elite-cargo.net",
+                    bcc=settings.PROSPECTION_BCC,
+                )
                 item["statut"] = "envoyé"
             except EmailNotConfigured as exc:
                 raise HTTPException(status_code=503, detail=str(exc))
