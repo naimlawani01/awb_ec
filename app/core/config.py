@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     # Jeton secret pour déclencher l'envoi du rapport via un cron externe
     # (Railway Function) sans JWT. Doit être identique côté backend et côté function.
     REPORT_CRON_TOKEN: str = ""
+    # Copie cachée (Bcc) des emails de prospection, ex. ["support-it@elite-cargo.net"]
+    PROSPECTION_BCC: List[str] = []
 
     # Resend (API email HTTPS) - recommandé sur Railway (le SMTP sortant y est bloqué).
     # Si RESEND_API_KEY est défini, l'envoi passe par Resend au lieu du SMTP.

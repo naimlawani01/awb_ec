@@ -152,6 +152,7 @@ def send_plain_email(
     text_body: str,
     to_email: str,
     reply_to: Optional[str] = None,
+    bcc: Optional[List[str]] = None,
 ) -> None:
     """Envoie un email texte simple (sans pièce jointe), via Resend ou SMTP."""
     if not settings.email_configured:
@@ -162,6 +163,8 @@ def send_plain_email(
 
     if settings.RESEND_API_KEY:
         payload = {"from": sender, "to": [to_email], "subject": subject, "text": text_body}
+        if bcc:
+            payload["bcc"] = bcc
         if reply_to:
             payload["reply_to"] = reply_to
         resp = httpx.post(
@@ -188,7 +191,7 @@ def send_plain_email(
             with smtplib.SMTP_SSL(host, port, context=context, timeout=30) as s:
                 if settings.SMTP_USER:
                     s.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
-                s.send_message(msg)
+                s.send_message(msg, to_addrs=[to_email] + (bcc or []))
         else:
             with smtplib.SMTP(host, port, timeout=30) as s:
                 s.ehlo()
@@ -197,4 +200,4 @@ def send_plain_email(
                     s.ehlo()
                 if settings.SMTP_USER:
                     s.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
-                s.send_message(msg)
+                s.send_message(msg, to_addrs=[to_email] + (bcc or []))
